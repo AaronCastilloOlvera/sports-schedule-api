@@ -176,3 +176,9 @@ cython_debug/
 tickets_images/
 ticket_images/
 ml/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+infra/main/backend.hcl
