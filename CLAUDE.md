@@ -17,15 +17,12 @@ uvicorn main:app --reload
 # Run the background orchestrator (separate process)
 python orchestrator.py
 
-# Run the Telegram ticket bot (separate process, local only)
-python telegram_ticket_bot.py
-
 # Database migrations
 alembic revision --autogenerate -m "description of change"
 alembic upgrade head
 ```
 
-The `Procfile` starts only the web server. The orchestrator must be started as a **separate process** — it is never managed by the FastAPI app. The Telegram ticket bot is also a separate local-only process — it is never deployed to Railway.
+The `Procfile` starts only the web server. The orchestrator must be started as a **separate process** — it is never managed by the FastAPI app.
 
 ## Architecture
 
@@ -42,7 +39,7 @@ Route → Service → DB query (historical data)
 Route → Service → Redis (live/today's schedule, odds)
 ```
 
-**Auth** — single-admin JWT (`utils/auth.py`, `routes/auth.py`). `POST /auth/login` is the only public router; every other router is registered in `main.py` with `dependencies=[Depends(require_admin)]`, so a new router is protected by default. `/` and `/health` (defined on the app, not a router) stay public for Railway health checks. Credentials come from env vars (no users table) and the module **fails closed**: missing `ADMIN_USERNAME`/`ADMIN_PASSWORD_HASH`/`JWT_SECRET` → login 503 and every protected route 401. Failed logins are rate-limited in memory per client IP (5 per 15 min; IP taken from the last `X-Forwarded-For` hop because Railway's proxy fronts every request). Swagger (`/docs`, `/redoc`, `/openapi.json`) only exists when `APP_ENV=localhost`. The orchestrator and the Telegram bot write to the DB directly and never call the API, so they're unaffected.
+**Auth** — single-admin JWT (`utils/auth.py`, `routes/auth.py`). `POST /auth/login` is the only public router; every other router is registered in `main.py` with `dependencies=[Depends(require_admin)]`, so a new router is protected by default. `/` and `/health` (defined on the app, not a router) stay public for Railway health checks. Credentials come from env vars (no users table) and the module **fails closed**: missing `ADMIN_USERNAME`/`ADMIN_PASSWORD_HASH`/`JWT_SECRET` → login 503 and every protected route 401. Failed logins are rate-limited in memory per client IP (5 per 15 min; IP taken from the last `X-Forwarded-For` hop because Railway's proxy fronts every request). Swagger (`/docs`, `/redoc`, `/openapi.json`) only exists when `APP_ENV=localhost`. The orchestrator writes to the DB directly and never calls the API, so it's unaffected.
 
 `routes/dev_tools.py` endpoints are **localhost-only** — they must not be exposed in production. Current endpoints: `POST /dev-tools/sync-db`, `POST /dev-tools/persist-fixtures?date=YYYY-MM-DD`.
 
@@ -52,7 +49,7 @@ Route → Service → Redis (live/today's schedule, odds)
 
 `routes/playdoit.py` — Playdoit (Altenar) ticket import. **The browser talks to Playdoit, never this server**: Cloudflare in front of Playdoit's API returns a 403 HTML block page to datacenter IPs like Railway's, while the user's own connection works with the same token. Flow: the frontend fetches the bet history (`src/api/playdoit.js`) → `POST /playdoit/pending {bet_ids}` returns the ids that still need their detail (new or not yet final) → the frontend fetches those details with a 1s courtesy pause between calls → `POST /playdoit/import {bets, dry_run}` maps and saves them (`services/playdoit_import_service.py`). The Playdoit session token never reaches the backend. Don't move the fetching back server-side, and don't try to disguise server requests as a browser to get past Cloudflare.
 
-`utils/odds.py` — Shared `normalize_odds(val)` utility. Detects American odds (abs ≥ 100 and whole number) and converts to decimal; decimal odds pass through unchanged. Imported by the MLB/NFL/NBA radars, the Playdoit import and `telegram_ticket_bot.py`. Never duplicate this logic elsewhere.
+`utils/odds.py` — Shared `normalize_odds(val)` utility. Detects American odds (abs ≥ 100 and whole number) and converts to decimal; decimal odds pass through unchanged. Imported by the MLB/NFL/NBA radars and the Playdoit import. Never duplicate this logic elsewhere.
 
 `routes/mlb_radar.py` — MLB Radar: motor de picks de béisbol. **MLB only — LMB fue retirado por completo** (ESPN no tiene cobertura de LMB; verificado: `.../baseball/lmb/scoreboard` y `.../mexican-league/scoreboard` devuelven 400). Endpoints: `GET /mlb-radar/suggestions?date=`, `GET /mlb-radar/cached?date=`, `GET /mlb-radar/accuracy?days=&min_confidence=&date=`. Lógica en `services/mlb_radar_service.py`, worker nocturno en `tasks/prewarm_mlb_radar.py`. **Redis-only, sin tablas ni migraciones** — `site.api.espn.com`/`site.web.api.espn.com` son gratuitas y sin cuota, así que re-consultar historia no cuesta nada. Cuatro mercados: `moneyline`, `nrfi`, `total` (líneas fijas 7.5/8.5/9.5), `hits` (líneas fijas 14.5–18.5, hits combinados del juego). Las líneas de `total` y `hits` se eligen por cercanía a la expectativa neutral, **nunca** desde la proyección propia — elegirla desde la proyección garantiza caer del lado cómodo y produce hit rates ficticios. La expectativa neutral de `total`/`hits` también se ajusta por día de la semana y franja horaria (`compute_day_time_multipliers()`, espejo de `_compute_dow_multipliers()` de fútbol): un multiplicador por día específico (0=Lun..6=Dom, sin categoría aparte de entre-semana/fin-de-semana — el efecto de fin de semana ya lo capturan sáb/dom) y otro por franja horaria LOCAL del estadio (`day` <15:00, `afternoon` 15:00–18:00, `evening` 18:00+), gateados por `DOW_MIN_SAMPLE` igual que park factor. La hora local resuelve las 4 zonas horarias de EEUU vía `MLBApiClient.get_team_timezone()` — **tabla estática** de las 30 franquicias (ESPN no expone tz/coordenadas de venue), no una llamada de red cacheada. Nunca se aplica a `moneyline`/`nrfi` (mercados de probabilidad, no de valor proyectado vs línea). Confianza topada por tamaño de muestra (`CONFIDENCE_CAPS`); nunca emite 100. `moneyline` y `total` llevan el momio DECIMAL real de DraftKings (`pickcenter`, vía `utils/odds.py:normalize_odds`) cuando está disponible — para `total` solo si la línea real de DK coincide con la línea fija que elegimos, si no `odd: None` para no mentir el payout. `nrfi` y `hits` no tienen mercado DraftKings equivalente y siempre llevan `odd: None`. `get_accuracy()` reporta `roi` real (staked/returned) igual que NFL Radar, además del hit rate por mercado/banda de confianza que ya tenía.
 
@@ -205,11 +202,6 @@ El costo se autooptimiza — a medida que la BD se llena, las llamadas de detall
 | `PG_DUMP_PATH` | — | Dev tools | Path to `pg_dump` binary (localhost DB sync only) |
 | `PSQL_PATH` | — | Dev tools | Path to `psql` binary (localhost DB sync only) |
 | `RAILWAY_DB_URL` | — | Dev tools | Source DB URL for localhost DB sync |
-| `TICKET_BOT_TOKEN` | — | Ticket bot | Telegram bot token for the ticket bot (separate from the pipeline bot) |
-| `TICKET_CHAT_ID` | — | Ticket bot | Personal Telegram chat ID — restricts the ticket bot to one user |
-| `OLLAMA_URL` | `http://localhost:11434` | Ticket bot | Ollama base URL for local vision inference |
-| `OLLAMA_MODEL` | `qwen2.5vl:7b` | Ticket bot | Vision model used to extract ticket data from images |
-| `TICKET_IMAGES_DIR` | `ticket_images/` | Ticket bot | Local folder where ticket images are saved |
 ## Development rules
 
 **Rate limiting** — place `time.sleep(0.6)` before every sequential, uncached call to API-Sports. Cached responses never trigger a sleep.
