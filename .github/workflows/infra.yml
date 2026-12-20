@@ -1,8 +1,8 @@
-# Infraestructura de AWS (infra/main)
-#   Pull Request a main  → terraform plan (solo lectura)
-#   Push a main o manual → terraform apply
+# API en Lambda e infraestructura de AWS (infra/main)
+#   Pull Request a main  → arma el paquete y terraform plan (solo lectura)
+#   Push a main o manual → arma el paquete y terraform apply (publica también el código del API)
 #
-# El API y el orchestrator los sigue desplegando Railway.
+# Railway sigue desplegando el orchestrator, y el API mientras se termina la mudanza.
 #
 # Usa OIDC: GitHub pide credenciales temporales a AWS; no hay llaves guardadas.
 # Variables requeridas (Settings → Secrets and variables → Actions → Variables), salen de infra/bootstrap:
@@ -14,10 +14,21 @@ name: infra
 on:
   pull_request:
     branches: [main]
-    paths: ['infra/main/**', '.github/workflows/infra.yml']
+    paths: &paths
+      - 'infra/main/**'
+      - '.github/workflows/infra.yml'
+      - 'scripts/build_lambda.sh'
+      - 'requirements-lambda.txt'
+      - 'main.py'
+      - 'lambda_api.py'
+      - 'models/**'
+      - 'routes/**'
+      - 'services/**'
+      - 'tasks/**'
+      - 'utils/**'
   push:
     branches: [main]
-    paths: ['infra/main/**', '.github/workflows/infra.yml']
+    paths: *paths
   workflow_dispatch:
 
 # Nunca dos despliegues al mismo tiempo
@@ -38,6 +49,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements-lambda.txt
+
+      - name: Armar el paquete del API
+        run: bash scripts/build_lambda.sh
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:

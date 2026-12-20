@@ -2,7 +2,8 @@ terraform {
   required_version = ">= 1.10"
 
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 6.0" }
+    aws     = { source = "hashicorp/aws", version = "~> 6.0" }
+    archive = { source = "hashicorp/archive", version = "~> 2.7" }
   }
 
   # Estado remoto en S3 con bloqueo nativo (use_lockfile, sin DynamoDB).
@@ -19,3 +20,5 @@ provider "aws" {
   region = var.region
   default_tags { tags = { project = "sports-schedule" } }
 }
+
+data "aws_caller_identity" "me" {}

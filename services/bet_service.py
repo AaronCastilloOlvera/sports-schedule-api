@@ -416,6 +416,8 @@ class BetService:
   def _save_image(self, ticket_id: str, file: UploadFile) -> str:
     if not (file and file.filename):
         return None
+    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        return None  # read-only disk; the UI doesn't show ticket images yet
     
     os.makedirs(self.folder, exist_ok=True)
     

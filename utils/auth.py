@@ -16,12 +16,14 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from utils.redis_client import get_redis_connection
+
 ALGORITHM = 'HS256'
 MAX_FAILED_LOGINS = 5
 FAILED_LOGIN_WINDOW = 15 * 60  # seconds
 
 _bearer = HTTPBearer(auto_error=False)
-_failed_logins = defaultdict(deque)  # client ip -> timestamps; in-memory, resets on restart
+_failed_logins = defaultdict(deque)  # client ip -> timestamps; fallback while Redis is down
 
 
 def _config():
@@ -33,18 +35,40 @@ def _unauthorized(detail='No autenticado'):
                          headers={'WWW-Authenticate': 'Bearer'})
 
 
-def _too_many_attempts(ip):
+def _attempts_key(ip):
+    return f'auth:failed:{ip}'
+
+
+# Failed logins are counted in Redis because Lambda runs several instances that don't share memory.
+def _too_many_attempts(ip, r):
+    if r:
+        return int(r.get(_attempts_key(ip)) or 0) >= MAX_FAILED_LOGINS
     attempts = _failed_logins[ip]
     while attempts and attempts[0] < time.time() - FAILED_LOGIN_WINDOW:
         attempts.popleft()
     return len(attempts) >= MAX_FAILED_LOGINS
 
 
+def _record_failure(ip, r):
+    if r:
+        if r.incr(_attempts_key(ip)) == 1:
+            r.expire(_attempts_key(ip), FAILED_LOGIN_WINDOW)
+    else:
+        _failed_logins[ip].append(time.time())
+
+
+def _clear_failures(ip, r):
+    if r:
+        r.delete(_attempts_key(ip))
+    _failed_logins.pop(ip, None)
+
+
 def login(username: str, password: str, client_ip: str) -> dict:
     admin_user, password_hash, secret = _config()
     if not (admin_user and password_hash and secret):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail='Autenticación no configurada')
-    if _too_many_attempts(client_ip):
+    r, _ = get_redis_connection()
+    if _too_many_attempts(client_ip, r):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail='Demasiados intentos. Espera unos minutos.')
 
@@ -52,10 +76,10 @@ def login(username: str, password: str, client_ip: str) -> dict:
     password_ok = bcrypt.checkpw(password.encode(), password_hash.encode())
     user_ok = hmac.compare_digest(username, admin_user)
     if not (password_ok and user_ok):
-        _failed_logins[client_ip].append(time.time())
+        _record_failure(client_ip, r)
         raise _unauthorized('Usuario o contraseña incorrectos')
 
-    _failed_logins.pop(client_ip, None)
+    _clear_failures(client_ip, r)
     expires_at = datetime.now(timezone.utc) + timedelta(hours=float(os.getenv('JWT_EXPIRE_HOURS', '24')))
     token = jwt.encode({'sub': admin_user, 'exp': expires_at}, secret, algorithm=ALGORITHM)
     return {'access_token': token, 'token_type': 'bearer', 'expires_at': expires_at.isoformat()}

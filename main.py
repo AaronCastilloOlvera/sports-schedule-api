@@ -41,8 +41,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Create database tables
-models.Base.metadata.create_all(bind=database.engine)
+# Create database tables. Skipped on Lambda, where it would run on every cold start (Alembic owns the schema).
+if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+    models.Base.metadata.create_all(bind=database.engine)
 
 # Register routers — every router requires the admin token except /auth (the login itself).
 # Protecting at registration means a new router can't be left open by forgetting a decorator.
