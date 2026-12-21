@@ -7,8 +7,9 @@ from dotenv import load_dotenv
 
 from services.match_service import MatchService
 from services.notification_service import NotificationService
-from services.sports_api_client import SportsAPIClient
+from services.sports_api_client import SportsAPIClient, ApiSportsError, ApiSportsAccountError
 from tasks.fixture_builders import FixtureBuilder
+from tasks.fixture_persist import try_save_fixture, new_counts, counts_text
 from tasks.filters import is_youth_match
 from utils.database import SessionLocal
 from models.fixture import Fixture
@@ -23,7 +24,7 @@ class PersistRecentMatchesWorker:
 
     def __init__(self):
         self.local_tz = pytz.timezone('America/Mexico_City')
-        self.api_client = SportsAPIClient()
+        self.api_client = SportsAPIClient(strict=True)
         self.notification_service = NotificationService()
         self.builder = FixtureBuilder()
 
@@ -31,6 +32,7 @@ class PersistRecentMatchesWorker:
         local_time = datetime.now(self.local_tz).strftime("%H:%M:%S")
         print(f"PERSIST RECENT 🚀 {local_time} - Persisting last 5 matches per team")
 
+        counts = new_counts()
         db = SessionLocal()
         try:
             match_service = MatchService(db)
@@ -46,11 +48,15 @@ class PersistRecentMatchesWorker:
 
             print(f" -> {len(team_ids)} unique team(s) found")
 
-            saved = 0
-            skipped = 0
-
             for team_id in team_ids:
-                fixtures = self.api_client.get_team_last_matches(team_id, last=5)
+                try:
+                    fixtures = self.api_client.get_team_last_matches(team_id, last=5)
+                except ApiSportsAccountError:
+                    raise
+                except ApiSportsError as e:
+                    print(f"  -> ⚠️ Skipping team {team_id}: {e}")
+                    continue
+
                 finished = [
                     f for f in fixtures
                     if f.get("fixture", {}).get("status", {}).get("short") in FINISHED_STATUSES
@@ -58,52 +64,23 @@ class PersistRecentMatchesWorker:
                 ]
 
                 for match in finished:
-                    fixture_id = match["fixture"]["id"]
-
-                    if db.query(Fixture).filter(Fixture.id == fixture_id).first():
-                        skipped += 1
+                    if db.query(Fixture).filter(Fixture.id == match["fixture"]["id"]).first():
+                        counts["skipped"] += 1
                         continue
-
-                    home_team_id = match["teams"]["home"]["id"]
-
-                    time.sleep(0.6)
-                    raw_stats = self.api_client.get_fixture_statistics(fixture_id)
-                    time.sleep(0.6)
-                    raw_events = self.api_client.get_fixture_events(fixture_id)
-                    time.sleep(0.6)
-                    raw_lineups = self.api_client.get_fixture_lineups(fixture_id)
-                    time.sleep(0.6)
-                    raw_player_stats = self.api_client.get_fixture_player_statistics(fixture_id)
-
-                    try:
-                        db.add(self.builder.build_fixture(match))
-                        if raw_stats:
-                            for row in self.builder.build_team_stats(fixture_id, home_team_id, raw_stats):
-                                db.add(row)
-                        if raw_events:
-                            for row in self.builder.build_events(fixture_id, raw_events):
-                                db.add(row)
-                        if raw_lineups:
-                            for row in self.builder.build_lineups(fixture_id, raw_lineups):
-                                db.add(row)
-                        if raw_player_stats:
-                            for row in self.builder.build_player_stats(fixture_id, raw_player_stats):
-                                db.add(row)
-                        db.commit()
-                        db.expunge_all()
-                        saved += 1
-                        print(f"  -> Persisted fixture {fixture_id} (team {team_id})")
-                    except Exception as e:
-                        db.rollback()
-                        print(f"  -> ⚠️ Failed to persist fixture {fixture_id}: {e}")
+                    try_save_fixture(db, self.api_client, self.builder, match, counts, f"fixture (team {team_id})")
 
                 time.sleep(0.6)
 
             self.notification_service.send_message(
-                f"✅ Task Executed: Recent Matches Persisted ({saved} saved, {skipped} already in db)"
+                f"✅ Task Executed: Recent Matches Persisted ({counts_text(counts)})"
             )
-            print(f"PERSIST RECENT ✅ Done. {saved} saved, {skipped} already in db.")
+            print(f"PERSIST RECENT ✅ Done. {counts_text(counts)}.")
 
+        except ApiSportsAccountError as e:
+            self.notification_service.send_message(
+                f"⚠️ Recent Matches Persist stopped: {e} ({counts_text(counts)})"
+            )
+            print(f"PERSIST RECENT ⚠️ Stopped: {e}")
         except Exception as e:
             print(f"PERSIST RECENT 🚨 Error: {e}")
         finally:

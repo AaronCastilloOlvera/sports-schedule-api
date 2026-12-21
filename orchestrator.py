@@ -13,6 +13,8 @@ from tasks.prewarm_nba_radar import NBARadarPrewarmWorker
 from tasks.persist_finished_fixtures import PersistFinishedFixturesWorker
 from tasks.persist_h2h_fixtures import PersistH2HFixturesWorker
 from tasks.persist_recent_matches import PersistRecentMatchesWorker
+from services.notification_service import NotificationService
+from services.sports_api_client import persist_budget_problem
 from dotenv import load_dotenv
 import os
 
@@ -24,6 +26,8 @@ load_dotenv()
 minutes_interval = int(os.getenv("WORKER_INTERVAL_MINUTES", 5))
 pipeline_hour = int(os.getenv("PIPELINE_HOUR", 0))
 pipeline_minute = int(os.getenv("PIPELINE_MINUTE", 15))
+# A steady night uses ~380 calls; the free plan's 100/day never passes this.
+MIN_REQUESTS_TO_PERSIST = 500
 
 prewarm_worker = PrewarmCacheWorker()
 odds_worker = PrewarmOddsWorker()
@@ -59,10 +63,15 @@ async def run_nightly_pipeline():
     await asyncio.to_thread(nfl_radar_worker.prewarm_nfl_radar)
     await asyncio.to_thread(nba_radar_worker.prewarm_nba_radar)
 
-    # Phase 2 — DB persist
-    await asyncio.to_thread(persist_recent_worker.persist_recent_matches)
-    await asyncio.to_thread(persist_h2h_worker.persist_h2h_fixtures)
-    await asyncio.to_thread(persist_worker.persist_finished_fixtures)
+    # Phase 2 — DB persist, only with enough API-Sports calls left (a lapsed plan drops to 100/day)
+    problem = await asyncio.to_thread(persist_budget_problem, MIN_REQUESTS_TO_PERSIST)
+    if problem:
+        logger.warning(f"Persist skipped: {problem}")
+        await asyncio.to_thread(NotificationService().send_message, f"⚠️ Persist skipped: {problem}")
+    else:
+        await asyncio.to_thread(persist_recent_worker.persist_recent_matches)
+        await asyncio.to_thread(persist_h2h_worker.persist_h2h_fixtures)
+        await asyncio.to_thread(persist_worker.persist_finished_fixtures)
 
     logger.info("🌙 Nightly pipeline complete.")
 

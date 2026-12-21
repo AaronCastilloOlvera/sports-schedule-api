@@ -7,8 +7,9 @@ from dotenv import load_dotenv
 
 from services.match_service import MatchService
 from services.notification_service import NotificationService
-from services.sports_api_client import SportsAPIClient
+from services.sports_api_client import SportsAPIClient, ApiSportsError, ApiSportsAccountError
 from tasks.fixture_builders import FixtureBuilder
+from tasks.fixture_persist import try_save_fixture, new_counts, counts_text
 from tasks.filters import is_youth_match
 from utils.database import SessionLocal
 from models.fixture import Fixture
@@ -23,7 +24,7 @@ class PersistH2HFixturesWorker:
 
     def __init__(self):
         self.local_tz = pytz.timezone('America/Mexico_City')
-        self.api_client = SportsAPIClient()
+        self.api_client = SportsAPIClient(strict=True)
         self.notification_service = NotificationService()
         self.builder = FixtureBuilder()
 
@@ -31,14 +32,13 @@ class PersistH2HFixturesWorker:
         local_time = datetime.now(self.local_tz).strftime("%H:%M:%S")
         print(f"PERSIST H2H 🚀 {local_time} - Persisting H2H fixtures for upcoming matches")
 
+        counts = new_counts()
         db = SessionLocal()
         try:
             match_service = MatchService(db)
             today = datetime.now(timezone.utc)
 
             pairs_seen = set()
-            saved = 0
-            skipped = 0
 
             for i in range(days_for_h2h):
                 target_date = (today + timedelta(days=i)).strftime("%Y-%m-%d")
@@ -53,26 +53,33 @@ class PersistH2HFixturesWorker:
                         continue
                     pairs_seen.add(pair)
 
-                    pair_saved, pair_skipped = self._persist_pair(db, pair[0], pair[1])
-                    saved += pair_saved
-                    skipped += pair_skipped
+                    self._persist_pair(db, pair[0], pair[1], counts)
                     time.sleep(0.5)
 
             self.notification_service.send_message(
-                f"✅ Task Executed: H2H Fixtures Persisted ({saved} saved, {skipped} already in db)"
+                f"✅ Task Executed: H2H Fixtures Persisted ({counts_text(counts)})"
             )
-            print(f"PERSIST H2H ✅ Done. {saved} saved, {skipped} already in db.")
+            print(f"PERSIST H2H ✅ Done. {counts_text(counts)}.")
 
+        except ApiSportsAccountError as e:
+            self.notification_service.send_message(
+                f"⚠️ H2H Fixtures Persist stopped: {e} ({counts_text(counts)})"
+            )
+            print(f"PERSIST H2H ⚠️ Stopped: {e}")
         except Exception as e:
             print(f"PERSIST H2H 🚨 Error: {e}")
         finally:
             db.close()
 
-    def _persist_pair(self, db, team1: int, team2: int) -> tuple[int, int]:
-        saved = 0
-        skipped = 0
+    def _persist_pair(self, db, team1: int, team2: int, counts: dict) -> None:
+        try:
+            h2h_fixtures = self.api_client.get_headtohead_matches(team1, team2, last=10)
+        except ApiSportsAccountError:
+            raise
+        except ApiSportsError as e:
+            print(f"  -> ⚠️ Skipping pair {team1}-{team2}: {e}")
+            return
 
-        h2h_fixtures = self.api_client.get_headtohead_matches(team1, team2, last=10)
         finished = [
             f for f in h2h_fixtures
             if f.get("fixture", {}).get("status", {}).get("short") in FINISHED_STATUSES
@@ -80,43 +87,7 @@ class PersistH2HFixturesWorker:
         ]
 
         for match in finished:
-            fixture_id = match["fixture"]["id"]
-
-            if db.query(Fixture).filter(Fixture.id == fixture_id).first():
-                skipped += 1
+            if db.query(Fixture).filter(Fixture.id == match["fixture"]["id"]).first():
+                counts["skipped"] += 1
                 continue
-
-            home_team_id = match["teams"]["home"]["id"]
-
-            time.sleep(0.6)
-            raw_stats = self.api_client.get_fixture_statistics(fixture_id)
-            time.sleep(0.6)
-            raw_events = self.api_client.get_fixture_events(fixture_id)
-            time.sleep(0.6)
-            raw_lineups = self.api_client.get_fixture_lineups(fixture_id)
-            time.sleep(0.6)
-            raw_player_stats = self.api_client.get_fixture_player_statistics(fixture_id)
-
-            try:
-                db.add(self.builder.build_fixture(match))
-                if raw_stats:
-                    for row in self.builder.build_team_stats(fixture_id, home_team_id, raw_stats):
-                        db.add(row)
-                if raw_events:
-                    for row in self.builder.build_events(fixture_id, raw_events):
-                        db.add(row)
-                if raw_lineups:
-                    for row in self.builder.build_lineups(fixture_id, raw_lineups):
-                        db.add(row)
-                if raw_player_stats:
-                    for row in self.builder.build_player_stats(fixture_id, raw_player_stats):
-                        db.add(row)
-                db.commit()
-                db.expunge_all()
-                saved += 1
-                print(f"  -> Persisted H2H fixture {fixture_id}")
-            except Exception as e:
-                db.rollback()
-                print(f"  -> ⚠️ Failed to persist H2H fixture {fixture_id}: {e}")
-
-        return saved, skipped
+            try_save_fixture(db, self.api_client, self.builder, match, counts, "H2H fixture")

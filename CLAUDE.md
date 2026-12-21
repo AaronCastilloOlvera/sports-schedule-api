@@ -289,7 +289,7 @@ Un job que borra automáticamente fixtures y sus datos relacionados que superen 
 |---|---|---|---|
 | H1 | `services/match_service.py` | On force-refresh API failure, empty list overwrites valid cache data | Skip cache update on API failure; keep old data |
 | H2 | `tasks/prewarm_finished_fixtures.py` | Enrichment data (stats, events, lineups) cached to Redis only — Redis loss drops it permanently | Fold into `PersistFinishedFixturesWorker` or write to DB directly |
-| H3 | `services/sports_api_client.py` | All methods swallow API errors and return `[]` — full API outage looks identical to "no matches today" | Raise exceptions; add Telegram alert after N failures |
+| H3 | `services/sports_api_client.py` | Partly fixed: the persist workers use `SportsAPIClient(strict=True)`, which raises on failures and on API-Sports' 200-with-`errors` answers (daily limit, bad key), so a fixture is never saved empty; Phase 2 is skipped with a Telegram warning when fewer than 500 calls are left. Every other caller still gets `[]` on failure — an outage looks like "no matches today" | Move the live/cache callers to strict mode where an empty answer would overwrite good data |
 | H4 | `orchestrator.py` | No timeout on jobs — if `run_nightly_pipeline()` hangs, next day's job is permanently blocked | Add `timeout=3600` and handle `JobExecutionError` |
 | H5 | `main.py` | `create_all()` on startup never checks if Alembic version matches; schema drift goes undetected | Add startup check comparing alembic version to expected |
 
