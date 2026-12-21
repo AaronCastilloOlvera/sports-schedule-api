@@ -65,7 +65,7 @@ class MLBRadarPrewarmWorker:
 
             if not n_games:
                 print(f' -> MLB Radar {today}: sin juegos programados')
-                self.notification_service.send_message(f'✅ Task Executed: MLB Radar {today} — sin juegos')
+                self.notification_service.send_message(f'✅ ⚾ Task Executed: MLB Radar {today} — sin juegos')
                 return
 
             n_sug = len(result['suggestions'])
@@ -73,10 +73,10 @@ class MLBRadarPrewarmWorker:
             print(f' -> MLB Radar {today}: {n_games} juegos, {n_sug} con picks, '
                   f'{n_picks} picks totales -> {key}')
             self.notification_service.send_message(
-                f'✅ Task Executed: MLB Radar {today} — {n_sug}/{n_games} juegos, {n_picks} picks'
+                f'✅ ⚾ Task Executed: MLB Radar {today} — {n_sug}/{n_games} juegos, {n_picks} picks'
             )
 
         except Exception as e:
             print(f'MLB RADAR PREWARM Error: {e}')
             traceback.print_exc()
-            self.notification_service.send_message(f'⚠️ MLB Radar {today} — error: {e}')
+            self.notification_service.send_message(f'⚠️ ⚾ MLB Radar {today} — error: {e}')

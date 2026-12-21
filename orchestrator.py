@@ -66,7 +66,7 @@ async def run_nightly_pipeline():
     problem = await asyncio.to_thread(persist_budget_problem, MIN_REQUESTS_TO_PERSIST)
     if problem:
         logger.warning(f"Persist skipped: {problem}")
-        await asyncio.to_thread(NotificationService().send_message, f"⚠️ Persist skipped: {problem}")
+        await asyncio.to_thread(NotificationService().send_message, f"⚠️ ⚽ Persist skipped: {problem}")
     else:
         await asyncio.to_thread(persist_worker.persist_finished_fixtures)
         await asyncio.to_thread(persist_recent_worker.persist_recent_matches)

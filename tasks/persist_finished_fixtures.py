@@ -53,18 +53,18 @@ class PersistFinishedFixturesWorker:
                     try_save_fixture(db, self.api_client, self.builder, match, counts, "fixture")
 
             self.notification_service.send_message(
-                f"✅ Task Executed: Finished Fixtures Persisted ({counts_text(counts)})"
+                f"✅ ⚽ Task Executed: Finished Fixtures Persisted ({counts_text(counts)})"
             )
             print(f"PERSIST FINISHED ✅ Done. {counts_text(counts)}.")
 
         except OutOfTime:
             self.notification_service.send_message(
-                f"⏱️ Finished Fixtures Persist out of time, the rest goes next run ({counts_text(counts)})"
+                f"⏱️ ⚽ Finished Fixtures Persist out of time, the rest goes next run ({counts_text(counts)})"
             )
             print(f"PERSIST FINISHED ⏱️ Out of time. {counts_text(counts)}.")
         except ApiSportsAccountError as e:
             self.notification_service.send_message(
-                f"⚠️ Finished Fixtures Persist stopped: {e} ({counts_text(counts)})"
+                f"⚠️ ⚽ Finished Fixtures Persist stopped: {e} ({counts_text(counts)})"
             )
             print(f"PERSIST FINISHED ⚠️ Stopped: {e}")
         except Exception as e:

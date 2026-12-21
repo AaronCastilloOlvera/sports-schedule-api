@@ -100,7 +100,7 @@ class PrewarmRecentMatchesWorker:
                 f"Teams stored: {teams_stored}, skipped: {teams_failed} | "
                 f"Stats fetched: {stats_fetched}, cache hits: {stats_cached}."
             )
-            self.notification_service.send_message("✅ Task Executed: Recent Matches Cached")
+            self.notification_service.send_message("✅ ⚽ Task Executed: Recent Matches Cached")
 
         except Exception as e:
             print(f"[RECENT MATCHES] 🚨 Error during recent matches pre-warming: {e}")

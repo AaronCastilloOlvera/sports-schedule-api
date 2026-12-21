@@ -127,7 +127,7 @@ class BetRadarPrewarmWorker:
             n = len(result['suggestions'])
             print(f'SCOUT PREWARM Done — {n} suggestions saved to {key}')
             self.notification_service.send_message(
-                f'Scout Best Odds {today}: {n} fixtures con picks'
+                f'✅ ⚽ Scout Best Odds {today}: {n} fixtures con picks'
             )
 
         except Exception as e:

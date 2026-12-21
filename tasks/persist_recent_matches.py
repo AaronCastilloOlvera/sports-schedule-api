@@ -74,18 +74,18 @@ class PersistRecentMatchesWorker:
                 time.sleep(0.6)
 
             self.notification_service.send_message(
-                f"✅ Task Executed: Recent Matches Persisted ({counts_text(counts)})"
+                f"✅ ⚽ Task Executed: Recent Matches Persisted ({counts_text(counts)})"
             )
             print(f"PERSIST RECENT ✅ Done. {counts_text(counts)}.")
 
         except OutOfTime:
             self.notification_service.send_message(
-                f"⏱️ Recent Matches Persist out of time, the rest goes next run ({counts_text(counts)})"
+                f"⏱️ ⚽ Recent Matches Persist out of time, the rest goes next run ({counts_text(counts)})"
             )
             print(f"PERSIST RECENT ⏱️ Out of time. {counts_text(counts)}.")
         except ApiSportsAccountError as e:
             self.notification_service.send_message(
-                f"⚠️ Recent Matches Persist stopped: {e} ({counts_text(counts)})"
+                f"⚠️ ⚽ Recent Matches Persist stopped: {e} ({counts_text(counts)})"
             )
             print(f"PERSIST RECENT ⚠️ Stopped: {e}")
         except Exception as e:

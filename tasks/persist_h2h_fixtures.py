@@ -58,18 +58,18 @@ class PersistH2HFixturesWorker:
                     time.sleep(0.5)
 
             self.notification_service.send_message(
-                f"✅ Task Executed: H2H Fixtures Persisted ({counts_text(counts)})"
+                f"✅ ⚽ Task Executed: H2H Fixtures Persisted ({counts_text(counts)})"
             )
             print(f"PERSIST H2H ✅ Done. {counts_text(counts)}.")
 
         except OutOfTime:
             self.notification_service.send_message(
-                f"⏱️ H2H Fixtures Persist out of time, the rest goes next run ({counts_text(counts)})"
+                f"⏱️ ⚽ H2H Fixtures Persist out of time, the rest goes next run ({counts_text(counts)})"
             )
             print(f"PERSIST H2H ⏱️ Out of time. {counts_text(counts)}.")
         except ApiSportsAccountError as e:
             self.notification_service.send_message(
-                f"⚠️ H2H Fixtures Persist stopped: {e} ({counts_text(counts)})"
+                f"⚠️ ⚽ H2H Fixtures Persist stopped: {e} ({counts_text(counts)})"
             )
             print(f"PERSIST H2H ⚠️ Stopped: {e}")
         except Exception as e:

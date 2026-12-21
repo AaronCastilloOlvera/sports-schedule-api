@@ -38,7 +38,7 @@ class PrewarmOddsWorker:
                 print(f"  -> Cached odds for fixture {fixture_id}")
                 time.sleep(0.6)
 
-            self.notification_service.send_message("✅ Task Executed: Odds Data Cached")
+            self.notification_service.send_message("✅ ⚽ Task Executed: Odds Data Cached")
             print("PREWARM ODDS ✅ Done.")
 
         except Exception as e:

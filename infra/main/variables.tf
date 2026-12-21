@@ -17,6 +17,6 @@ variable "local_dev_origin" {
 
 variable "jobs_enabled" {
   type        = bool
-  default     = false
+  default     = true
   description = "Prende los horarios de los jobs (live cada 5 min y pipeline nocturno). Apagar el JobOrchestrator de Railway el mismo día."
 }

@@ -65,7 +65,7 @@ class NFLRadarPrewarmWorker:
 
             if not n_games:
                 print(f' -> NFL Radar {today}: sin juegos programados')
-                self.notification_service.send_message(f'✅ Task Executed: NFL Radar {today} — sin juegos')
+                self.notification_service.send_message(f'✅ 🏈 Task Executed: NFL Radar {today} — sin juegos')
                 return
 
             n_sug   = len(result['suggestions'])
@@ -73,9 +73,9 @@ class NFLRadarPrewarmWorker:
             print(f' -> NFL Radar {today}: {n_games} juegos, {n_sug} con picks, '
                   f'{n_picks} picks totales -> {key}')
             self.notification_service.send_message(
-                f'✅ Task Executed: NFL Radar {today} — {n_sug}/{n_games} juegos, {n_picks} picks'
+                f'✅ 🏈 Task Executed: NFL Radar {today} — {n_sug}/{n_games} juegos, {n_picks} picks'
             )
         except Exception as e:
             print(f'NFL RADAR PREWARM Error: {e}')
             traceback.print_exc()
-            self.notification_service.send_message(f'⚠️ NFL Radar {today} — error: {e}')
+            self.notification_service.send_message(f'⚠️ 🏈 NFL Radar {today} — error: {e}')

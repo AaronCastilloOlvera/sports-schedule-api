@@ -31,7 +31,7 @@ class PrewarmCacheWorker:
                 print(f" -> {len(matches.get('data', []))} matches for {target_date}")
                 time.sleep(0.5)
 
-            self.notification_service.send_message("✅ Task Executed: Today's Matches Cached")
+            self.notification_service.send_message("✅ ⚽ Task Executed: Today's Matches Cached")
             print("PREWARM MATCHES ✅ Done.")
 
         except Exception as e:

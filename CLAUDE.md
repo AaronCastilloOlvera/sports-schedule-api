@@ -63,8 +63,8 @@ Route → Service → Redis (live/today's schedule, odds)
 
 All times are `America/Mexico_City`. The same workers run in two places:
 
-- **Railway (current)** — `orchestrator.py`, an APScheduler process that runs the nightly pipeline sequentially via `await asyncio.to_thread()`.
-- **AWS (built, schedules off until `jobs_enabled = true` in `infra/main/variables.tf`)** — `lambda_jobs.py` runs one task per invocation (`{"task": "..."}`), reusing the API zip. EventBridge Scheduler sends `live_update` every 5 min; the nightly pipeline is the Step Functions state machine in `infra/main/jobs.tf`, one Lambda invocation per step so each gets its own 15-minute limit. A failed step doesn't stop the next. Turn off the Railway orchestrator the same day the AWS schedules go on, or API-Sports quota and Telegram messages double.
+- **AWS (live)** — `lambda_jobs.py` runs one task per invocation (`{"task": "..."}`), reusing the API zip. EventBridge Scheduler sends `live_update` every 5 min; the nightly pipeline is the Step Functions state machine in `infra/main/jobs.tf`, one Lambda invocation per step so each gets its own 15-minute limit. A failed step doesn't stop the next. `jobs_enabled` in `infra/main/variables.tf` turns both schedules on or off.
+- **Railway (off, kept as fallback)** — `orchestrator.py`, an APScheduler process that runs the same pipeline sequentially via `await asyncio.to_thread()`. Never run it while the AWS schedules are on, or API-Sports quota and Telegram messages double.
 
 ```
 00:15  nightly pipeline
@@ -213,7 +213,7 @@ El costo se autooptimiza — a medida que la BD se llena, las llamadas de detall
 
 **Rate limiting** — place `time.sleep(0.6)` before every sequential, uncached call to API-Sports. Cached responses never trigger a sleep.
 
-**Telegram notifications** — every background task sends exactly one success notification via `NotificationService.send_message()` on completion. No payload data; just a status line (e.g. `✅ Task Executed: H2H Data Cached`). Errors go to stdout only.
+**Telegram notifications** — every background task sends exactly one success notification via `NotificationService.send_message()` on completion. No payload data; just a status line with the sport after the status icon (⚽ football, ⚾ MLB, 🏈 NFL, 🏀 NBA), e.g. `✅ ⚽ Task Executed: H2H Data Cached`. Errors go to stdout only.
 
 **Timezone convention** — user-facing date logic (determining "today") uses `America/Mexico_City`. Internal timestamps and window comparisons use UTC.
 

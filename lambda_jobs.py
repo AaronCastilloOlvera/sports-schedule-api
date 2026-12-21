@@ -39,7 +39,7 @@ def _persist_budget(context) -> dict:
     problem = persist_budget_problem(MIN_REQUESTS_TO_PERSIST)
     if problem:
         print(f"Persist skipped: {problem}")
-        NotificationService().send_message(f"⚠️ Persist skipped: {problem}")
+        NotificationService().send_message(f"⚠️ ⚽ Persist skipped: {problem}")
     return {"ok": problem is None}
 
 

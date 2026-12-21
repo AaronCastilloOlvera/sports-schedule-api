@@ -84,7 +84,7 @@ class PrewarmFinishedFixturesWorker:
                 print(f"  -> Prewarmed fixture {fixture_id}")
 
             self.notification_service.send_message(
-                f"✅ Task Executed: Finished Fixtures Prewarmed ({len(finished)} fixtures)"
+                f"✅ ⚽ Task Executed: Finished Fixtures Prewarmed ({len(finished)} fixtures)"
             )
             print("PREWARM FINISHED ✅ Done.")
 
