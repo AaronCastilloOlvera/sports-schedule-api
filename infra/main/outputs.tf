@@ -14,3 +14,8 @@ output "front_distribution_id" {
 output "api_url" {
   value = trimsuffix(aws_lambda_function_url.api.function_url, "/")
 }
+
+output "nightly_state_machine" {
+  description = "Para correr el pipeline nocturno a mano: aws stepfunctions start-execution --state-machine-arn <esto>"
+  value       = aws_sfn_state_machine.nightly.arn
+}

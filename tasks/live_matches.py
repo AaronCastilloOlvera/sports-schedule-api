@@ -23,6 +23,11 @@ STATS_TTL          = 2592000 # 30 days — fixture_stats:{fixture_id}
 PICK_RESULTS_TTL   = 2592000 # 30 days — bet_radar:results:{YYYY-MM-DD}, same as the picks themselves
 GRADE_LOOKBACK     = timedelta(hours=6)  # stop polling a fixture that never reached a final status
 IDS_PER_CALL       = 20      # API-Sports max for /fixtures?ids=
+# Worker state lives in Redis so it survives restarts and runs on Lambda, where every
+# invocation may be a fresh process.
+WINDOWS_TTL        = 172800  # 2 days — live:windows:{YYYY-MM-DD}, yesterday's still covers late kickoffs
+PENDING_TTL        = 3600    # 1 h    — live:games_pending
+TRACKING_TTL       = 600     # 10 min — live:tracking_ids
 
 
 class LiveWorker:
@@ -48,6 +53,7 @@ class LiveWorker:
       if not matches:
           print("[WINDOWS] 💤 No matches scheduled for today.")
           self.active_windows = []
+          self._save_windows(today_str, [])
           return
 
       windows = []
@@ -71,6 +77,7 @@ class LiveWorker:
                   merged_windows.append(w)
 
       self.active_windows = merged_windows
+      self._save_windows(today_str, merged_windows)
       print(f"[WINDOWS] ✅ Planning complete. {len(merged_windows)} active windows for today.")
 
       total_active_minutes = 0
@@ -96,6 +103,29 @@ class LiveWorker:
         print(f"[WINDOWS ERROR] ❌ {str(e)}")
     finally:
         db.close()
+
+  def _save_windows(self, date_str, windows):
+    r, _ = get_redis_connection()
+    if r is None:
+      return
+    r.setex(f"live:windows:{date_str}", WINDOWS_TTL,
+            json.dumps([[start.isoformat(), end.isoformat()] for start, end in windows]))
+
+  def _load_state(self, r):
+    """Reads the windows, pending flag and tracked ids from Redis. Today's windows are
+    computed if missing (from the cached schedule); yesterday's keep late kickoffs covered."""
+    today = datetime.now(self.local_tz).date()
+    if not r.exists(f"live:windows:{today.isoformat()}"):
+      self.calculate_live_windows()
+    windows = []
+    for day in (today - timedelta(days=1), today):
+      raw = r.get(f"live:windows:{day.isoformat()}")
+      if raw:
+        windows += [[datetime.fromisoformat(a), datetime.fromisoformat(b)] for a, b in json.loads(raw)]
+    self.active_windows = windows
+    self.active_games_pending = r.get("live:games_pending") in ("1", b"1")
+    raw_ids = r.get("live:tracking_ids")
+    self.live_fixture_ids = set(json.loads(raw_ids)) if raw_ids else set()
 
   def _refresh_post_match_caches(self, r, fid, base_matches):
     """Refreshes H2H and recent-match caches for a just-finished fixture."""
@@ -242,10 +272,18 @@ class LiveWorker:
     match data (events, statistics, score, status) into the existing Redis
     schedule cache without overwriting base schedule fields.
     """
+    r, redis_error = get_redis_connection()
+    if r is None:
+      print(f"[WORKER] ⚠️ Redis unavailable: {redis_error}. Skipping update.")
+      return
+
+    # ── 1. Load windows, pending flag and tracked ids from Redis ────────────
+    self._load_state(r)
+
     current_time_utc = datetime.now(timezone.utc)
     is_scheduled_time = any(start <= current_time_utc <= end for start, end in self.active_windows)
 
-    if not self.active_windows:
+    if not self.active_windows and not self.active_games_pending:
       print("[WORKER] 💤 No matches today. Worker will sleep all day.")
       return
 
@@ -255,20 +293,8 @@ class LiveWorker:
 
     print(f"[WORKER] ⚽ Active window (UTC {current_time_utc.strftime('%H:%M:%S')}). Fetching live data...")
 
-    r, redis_error = get_redis_connection()
-    if r is None:
-      print(f"[WORKER] ⚠️ Redis unavailable: {redis_error}. Skipping update.")
-      return
-
     db = SessionLocal()
     try:
-      # ── 1. Restore live_fixture_ids from Redis if process just restarted ─────
-      if not self.live_fixture_ids:
-        raw_ids = r.get("live:tracking_ids")
-        if raw_ids:
-          self.live_fixture_ids = set(json.loads(raw_ids))
-          print(f"[WORKER] 🔄 Restored tracking state from Redis: {self.live_fixture_ids}")
-
       # ── 2. Resolve favorite league IDs from DB ─────────────────────────────
       favorite_ids = {
         league.id
@@ -291,12 +317,13 @@ class LiveWorker:
       finished_ids = self.live_fixture_ids - current_ids  # were live, now gone
 
       self.live_fixture_ids = current_ids
-      r.setex("live:tracking_ids", 600, json.dumps(list(current_ids)))
+      r.setex("live:tracking_ids", TRACKING_TTL, json.dumps(list(current_ids)))
 
       self.active_games_pending = any(
         f.get("fixture", {}).get("status", {}).get("short") in self.IN_PLAY_STATUSES
         for f in live_favorites
       )
+      r.setex("live:games_pending", PENDING_TTL, "1" if self.active_games_pending else "0")
 
       # Some fixtures dropped out of the live feed — fetch their final events
       # then force-refresh so FT status is written (events are preserved).

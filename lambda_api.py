@@ -4,20 +4,9 @@ AWS Lambda entry point for the API. Railway and local runs keep using main.py di
 Secrets live in SSM Parameter Store under SSM_PREFIX (one parameter per env var) and are
 loaded before importing main, because several modules read their env vars at import time.
 """
-import os
+from utils.ssm_secrets import load_ssm_secrets
 
-import boto3
-
-
-def _load_secrets():
-    pages = boto3.client('ssm').get_paginator('get_parameters_by_path').paginate(
-        Path=os.environ['SSM_PREFIX'], WithDecryption=True)
-    for page in pages:
-        for p in page['Parameters']:
-            os.environ[p['Name'].rsplit('/', 1)[-1]] = p['Value']
-
-
-_load_secrets()
+load_ssm_secrets()
 
 from mangum import Mangum  # noqa: E402
 

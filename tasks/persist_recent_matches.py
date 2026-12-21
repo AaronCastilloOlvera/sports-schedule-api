@@ -9,7 +9,7 @@ from services.match_service import MatchService
 from services.notification_service import NotificationService
 from services.sports_api_client import SportsAPIClient, ApiSportsError, ApiSportsAccountError
 from tasks.fixture_builders import FixtureBuilder
-from tasks.fixture_persist import try_save_fixture, new_counts, counts_text
+from tasks.fixture_persist import try_save_fixture, new_counts, counts_text, check_time, OutOfTime
 from tasks.filters import is_youth_match
 from utils.database import SessionLocal
 from models.fixture import Fixture
@@ -28,7 +28,7 @@ class PersistRecentMatchesWorker:
         self.notification_service = NotificationService()
         self.builder = FixtureBuilder()
 
-    def persist_recent_matches(self):
+    def persist_recent_matches(self, deadline: float = None):
         local_time = datetime.now(self.local_tz).strftime("%H:%M:%S")
         print(f"PERSIST RECENT 🚀 {local_time} - Persisting last 5 matches per team")
 
@@ -49,6 +49,7 @@ class PersistRecentMatchesWorker:
             print(f" -> {len(team_ids)} unique team(s) found")
 
             for team_id in team_ids:
+                check_time(deadline)
                 try:
                     fixtures = self.api_client.get_team_last_matches(team_id, last=5)
                 except ApiSportsAccountError:
@@ -67,6 +68,7 @@ class PersistRecentMatchesWorker:
                     if db.query(Fixture).filter(Fixture.id == match["fixture"]["id"]).first():
                         counts["skipped"] += 1
                         continue
+                    check_time(deadline)
                     try_save_fixture(db, self.api_client, self.builder, match, counts, f"fixture (team {team_id})")
 
                 time.sleep(0.6)
@@ -76,6 +78,11 @@ class PersistRecentMatchesWorker:
             )
             print(f"PERSIST RECENT ✅ Done. {counts_text(counts)}.")
 
+        except OutOfTime:
+            self.notification_service.send_message(
+                f"⏱️ Recent Matches Persist out of time, the rest goes next run ({counts_text(counts)})"
+            )
+            print(f"PERSIST RECENT ⏱️ Out of time. {counts_text(counts)}.")
         except ApiSportsAccountError as e:
             self.notification_service.send_message(
                 f"⚠️ Recent Matches Persist stopped: {e} ({counts_text(counts)})"

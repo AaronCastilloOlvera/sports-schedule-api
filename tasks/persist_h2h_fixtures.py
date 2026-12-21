@@ -9,7 +9,7 @@ from services.match_service import MatchService
 from services.notification_service import NotificationService
 from services.sports_api_client import SportsAPIClient, ApiSportsError, ApiSportsAccountError
 from tasks.fixture_builders import FixtureBuilder
-from tasks.fixture_persist import try_save_fixture, new_counts, counts_text
+from tasks.fixture_persist import try_save_fixture, new_counts, counts_text, check_time, OutOfTime
 from tasks.filters import is_youth_match
 from utils.database import SessionLocal
 from models.fixture import Fixture
@@ -28,7 +28,7 @@ class PersistH2HFixturesWorker:
         self.notification_service = NotificationService()
         self.builder = FixtureBuilder()
 
-    def persist_h2h_fixtures(self):
+    def persist_h2h_fixtures(self, deadline: float = None):
         local_time = datetime.now(self.local_tz).strftime("%H:%M:%S")
         print(f"PERSIST H2H 🚀 {local_time} - Persisting H2H fixtures for upcoming matches")
 
@@ -53,7 +53,8 @@ class PersistH2HFixturesWorker:
                         continue
                     pairs_seen.add(pair)
 
-                    self._persist_pair(db, pair[0], pair[1], counts)
+                    check_time(deadline)
+                    self._persist_pair(db, pair[0], pair[1], counts, deadline)
                     time.sleep(0.5)
 
             self.notification_service.send_message(
@@ -61,6 +62,11 @@ class PersistH2HFixturesWorker:
             )
             print(f"PERSIST H2H ✅ Done. {counts_text(counts)}.")
 
+        except OutOfTime:
+            self.notification_service.send_message(
+                f"⏱️ H2H Fixtures Persist out of time, the rest goes next run ({counts_text(counts)})"
+            )
+            print(f"PERSIST H2H ⏱️ Out of time. {counts_text(counts)}.")
         except ApiSportsAccountError as e:
             self.notification_service.send_message(
                 f"⚠️ H2H Fixtures Persist stopped: {e} ({counts_text(counts)})"
@@ -71,7 +77,7 @@ class PersistH2HFixturesWorker:
         finally:
             db.close()
 
-    def _persist_pair(self, db, team1: int, team2: int, counts: dict) -> None:
+    def _persist_pair(self, db, team1: int, team2: int, counts: dict, deadline: float = None) -> None:
         try:
             h2h_fixtures = self.api_client.get_headtohead_matches(team1, team2, last=10)
         except ApiSportsAccountError:
@@ -90,4 +96,5 @@ class PersistH2HFixturesWorker:
             if db.query(Fixture).filter(Fixture.id == match["fixture"]["id"]).first():
                 counts["skipped"] += 1
                 continue
+            check_time(deadline)
             try_save_fixture(db, self.api_client, self.builder, match, counts, "H2H fixture")

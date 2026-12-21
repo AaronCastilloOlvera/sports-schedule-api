@@ -2,6 +2,19 @@ import time
 
 from services.sports_api_client import ApiSportsAccountError
 
+# A steady night uses ~380 calls; the free plan's 100/day never passes this.
+MIN_REQUESTS_TO_PERSIST = 500
+
+
+class OutOfTime(Exception):
+    """The run's deadline passed. Raised between fixtures, never in the middle of one."""
+
+
+def check_time(deadline: float | None) -> None:
+    """deadline is a time.time() value, or None for no limit (Railway, dev tools)."""
+    if deadline is not None and time.time() >= deadline:
+        raise OutOfTime()
+
 
 def fetch_and_save_fixture(db, api_client, builder, match) -> None:
     """Fetch the four detail parts of a finished fixture and save it with them in one commit.

@@ -1,8 +1,8 @@
-# API en Lambda e infraestructura de AWS (infra/main)
+# API y jobs en Lambda, e infraestructura de AWS (infra/main)
 #   Pull Request a main  → arma el paquete y terraform plan (solo lectura)
-#   Push a main o manual → arma el paquete y terraform apply (publica también el código del API)
+#   Push a main o manual → arma el paquete y terraform apply (publica también el código del API y los jobs)
 #
-# Railway sigue desplegando el orchestrator, y el API mientras se termina la mudanza.
+# Railway sigue desplegando el orchestrator hasta que se prendan los jobs (var.jobs_enabled).
 #
 # Usa OIDC: GitHub pide credenciales temporales a AWS; no hay llaves guardadas.
 # Variables requeridas (Settings → Secrets and variables → Actions → Variables), salen de infra/bootstrap:
@@ -21,6 +21,7 @@ on:
       - 'requirements-lambda.txt'
       - 'main.py'
       - 'lambda_api.py'
+      - 'lambda_jobs.py'
       - 'models/**'
       - 'routes/**'
       - 'services/**'

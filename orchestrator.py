@@ -15,6 +15,7 @@ from tasks.persist_h2h_fixtures import PersistH2HFixturesWorker
 from tasks.persist_recent_matches import PersistRecentMatchesWorker
 from services.notification_service import NotificationService
 from services.sports_api_client import persist_budget_problem
+from tasks.fixture_persist import MIN_REQUESTS_TO_PERSIST
 from dotenv import load_dotenv
 import os
 
@@ -26,8 +27,6 @@ load_dotenv()
 minutes_interval = int(os.getenv("WORKER_INTERVAL_MINUTES", 5))
 pipeline_hour = int(os.getenv("PIPELINE_HOUR", 0))
 pipeline_minute = int(os.getenv("PIPELINE_MINUTE", 15))
-# A steady night uses ~380 calls; the free plan's 100/day never passes this.
-MIN_REQUESTS_TO_PERSIST = 500
 
 prewarm_worker = PrewarmCacheWorker()
 odds_worker = PrewarmOddsWorker()
@@ -69,9 +68,9 @@ async def run_nightly_pipeline():
         logger.warning(f"Persist skipped: {problem}")
         await asyncio.to_thread(NotificationService().send_message, f"⚠️ Persist skipped: {problem}")
     else:
+        await asyncio.to_thread(persist_worker.persist_finished_fixtures)
         await asyncio.to_thread(persist_recent_worker.persist_recent_matches)
         await asyncio.to_thread(persist_h2h_worker.persist_h2h_fixtures)
-        await asyncio.to_thread(persist_worker.persist_finished_fixtures)
 
     logger.info("🌙 Nightly pipeline complete.")
 

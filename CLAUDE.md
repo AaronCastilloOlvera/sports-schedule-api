@@ -61,30 +61,35 @@ Route → Service → Redis (live/today's schedule, odds)
 
 ### Background job chain
 
-All times are `America/Mexico_City`. Jobs that depend on previous output are grouped into pipelines and run sequentially via `await asyncio.to_thread()`.
+All times are `America/Mexico_City`. The same workers run in two places:
+
+- **Railway (current)** — `orchestrator.py`, an APScheduler process that runs the nightly pipeline sequentially via `await asyncio.to_thread()`.
+- **AWS (built, schedules off until `jobs_enabled = true` in `infra/main/variables.tf`)** — `lambda_jobs.py` runs one task per invocation (`{"task": "..."}`), reusing the API zip. EventBridge Scheduler sends `live_update` every 5 min; the nightly pipeline is the Step Functions state machine in `infra/main/jobs.tf`, one Lambda invocation per step so each gets its own 15-minute limit. A failed step doesn't stop the next. Turn off the Railway orchestrator the same day the AWS schedules go on, or API-Sports quota and Telegram messages double.
 
 ```
-00:15  run_nightly_pipeline()
+00:15  nightly pipeline
 
          Phase 1 — Redis / prep
          ├── prewarm_match_schedules()   →  matches:date:{YYYY-MM-DD}
-         ├── calculate_live_windows()    →  LiveWorker.active_windows     (reads step 1)
-         ├── prewarm_odds()              →  odds:{fixture_id}             (reads step 1)
-         ├── prewarm_scout()             →  bet_radar:{YYYY-MM-DD}
+         │   (AWS runs everything below in parallel; it only needs step 1)
+         ├── calculate_live_windows()    →  live:windows:{YYYY-MM-DD}
+         ├── prewarm_odds()              →  odds:{fixture_id}
+         │   └── prewarm_scout()         →  bet_radar:{YYYY-MM-DD}        (reads the odds)
          ├── prewarm_mlb_radar()         →  mlb_radar:{YYYY-MM-DD}
-         └── prewarm_nfl_radar()         →  nfl_radar:{YYYY-MM-DD}       (runs every night; no-op on days with no NFL games)
+         ├── prewarm_nfl_radar()         →  nfl_radar:{YYYY-MM-DD}
+         └── prewarm_nba_radar()         →  nba_radar:{YYYY-MM-DD}        (ESPN radars: no-op on nights with no games)
 
-         Phase 2 — DB persist
-         ├── persist_recent_matches()    →  PostgreSQL últimos 5 por equipo (API → BD)
-         ├── persist_h2h_fixtures()      →  PostgreSQL H2H history         (API → BD)
-         └── persist_finished_fixtures() →  PostgreSQL finished fixtures   (API → BD)
+         Phase 2 — DB persist, skipped with a Telegram warning when API-Sports has < 500 calls left
+         ├── persist_finished_fixtures() →  finished fixtures of the last 3 days (API → BD)
+         ├── persist_recent_matches()    →  last 5 per team playing in the next 2 days
+         └── persist_h2h_fixtures()      →  H2H history of those pairs
 
-∞      run_live_update()                (interval: WORKER_INTERVAL_MINUTES, default 5)
+∞      run_live_update()                (every WORKER_INTERVAL_MINUTES, default 5)
 ```
 
-`calculate_live_windows()` also runs immediately on orchestrator startup to restore state after a restart.
+Persist workers run one after another, never in parallel, to keep the 0.6 s pause between API-Sports calls. On Lambda they get a deadline 2 min before the hard limit and stop **between** fixtures; a fixture is written in one commit only after its four detail calls succeed, so a cut never leaves one half-saved, and the next run picks up what's left. Finished fixtures look back 3 days for that reason.
 
-`LiveWorker.active_windows` is **in-memory state on the instance** — it is lost if the orchestrator process restarts, which is why it re-runs on startup.
+The live worker keeps its state in Redis (`live:windows:{date}`, `live:games_pending`, `live:tracking_ids`), so it survives restarts and works on Lambda, where each invocation can be a fresh process. If today's windows are missing, the next tick computes them from the cached schedule. Yesterday's windows are read too, so a late kickoff that runs past midnight stays covered.
 
 `run_live_update` skips the API call if the current UTC time is outside every active window **and** `active_games_pending` is `False`.
 
@@ -113,6 +118,8 @@ All times are `America/Mexico_City`. Jobs that depend on previous output are gro
 | `matches:date:{YYYY-MM-DD}` | 5 days | `MatchService` |
 | `odds:{fixture_id}` | 12 h | `OddsService` |
 | `bet_radar:results:{YYYY-MM-DD}` | 30 d | `LiveWorker` — per-fixture pick grading (won/lost/winning/losing/pending/void + margin), refreshed every tick via batched `/fixtures?ids=` (≤20 per call); provisional, the nightly DB persist is definitive |
+| `live:windows:{YYYY-MM-DD}` | 2 d | `LiveWorker` — merged kickoff windows for that MX day |
+| `live:games_pending` / `live:tracking_ids` | 1 h / 10 min | `LiveWorker` |
 | `mlb:day:{date}` | 30 d | `MLBRadarService` |
 | `mlb:gamelog:{pitcher_id}:{season}` | 12 h | `MLBRadarService` |
 | `mlb:pitcher:{pitcher_id}:{date}` | 2 d | `MLBRadarService` |
